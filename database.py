@@ -9,6 +9,8 @@ import shutil
 import sqlite3
 
 from app_paths import DB_FILE, DB_TEMPLATE
+from settings_store import get_poste_identity
+from sync_schema import migrate_sync_schema
 
 
 def ensure_database() -> None:
@@ -169,3 +171,8 @@ def _ensure_schema():
 
     conn.commit()
     conn.close()
+
+    # Synchronisation multiposte : sauvegarde automatique puis migration
+    # (lève sync_schema.MigrationError en cas d'échec, base inchangée).
+    _poste_uuid, poste_name = get_poste_identity()
+    migrate_sync_schema(DB_FILE, poste_name)

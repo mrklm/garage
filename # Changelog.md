@@ -3,6 +3,31 @@
 Toutes les modifications notables de ce projet sont documentées dans ce fichier.  
 Le format est inspiré de *Keep a Changelog* et le versionnement suit une logique sémantique pragmatique.
 
+## [5.1.0] – 2026-12-18
+
+### Ajouté
+
+- Préparation de la synchronisation multiposte (lot 1) : mise à jour
+  automatique de la base au premier lancement.
+- Sauvegarde automatique et vérifiée de la base avant la mise à jour,
+  dans `backups/` ; si elle échoue, la base n'est pas modifiée.
+- Identifiant stable (UUID) et suivi des modifications pour chaque
+  véhicule, mis à jour automatiquement par des triggers SQLite.
+- Enregistrement des suppressions de véhicules, en vue de leur
+  propagation.
+- Fichier `garage-settings.json` propre à chaque poste (identité du
+  poste), jamais inclus dans l'export.
+- Premiers tests automatisés (`tests/`).
+
+### Modifié
+
+- Les nouvelles photos sont nommées d'après leur contenu
+  (`P<empreinte>.png`) et non plus d'après l'ID du véhicule ; les
+  anciennes photos restent valables.
+- Aucune donnée existante modifiée ni supprimée.
+
+---
+
 ## [5.0.0] – 2026-09-12
 
 ### Ajouté

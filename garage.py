@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-Garage — v5.0.0 (clean, single-file)
+Garage — v5.1.0 (clean, single-file)
 
 Données utilisateur :
 - Base de données : garage.db dans le dossier utilisateur
@@ -95,6 +95,8 @@ from vehicle_repository import (
     update_vehicle,
 )
 from vehicle_photo_cleanup import cleanup_orphan_vehicle_photos
+from sync_schema import MigrationError
+from vehicle_photo_store import store_vehicle_photo
 from value_utils import _safe_float, _safe_int
 
 os.makedirs(USER_DIR, exist_ok=True)
@@ -127,7 +129,6 @@ import re
 import sqlite3
 import shutil
 import tempfile
-import uuid
 import zipfile
 import tkinter as tk
 import tkinter.font as tkfont
@@ -194,7 +195,7 @@ def read_text_file_safely(path: str) -> str:
     except Exception:
         return ""
 
-APP_TITLE = "Garage v5.0.0"
+APP_TITLE = "Garage v5.1.0"
 
 
 # ----------------- Helpers -----------------
@@ -519,42 +520,13 @@ def _ensure_vehicle_photos_dir():
 def _copy_vehicle_photo(src_path: str, vehicle_id: int | None = None) -> str | None:
     """Copie une image (PNG/JPG/JPEG/BMP) dans le dossier utilisateur et retourne le nom PNG stocké en DB.
 
-    Pour fiabiliser l'affichage Tkinter et le packaging, l'image est toujours convertie en PNG.
+    L'image est toujours convertie en PNG et nommée d'après son contenu
+    (P<empreinte>.png), indépendamment de l'ID SQLite du véhicule (vehicle_id
+    est conservé pour compatibilité des appels).
     """
     if not src_path:
         return None
-    _ensure_vehicle_photos_dir()
-
-    base = os.path.basename(src_path)
-    name, ext = os.path.splitext(base)
-    ext_l = ext.lower()
-
-    allowed = {".png", ".jpg", ".jpeg", ".bmp"}
-    if ext_l not in allowed:
-        raise ValueError("Format non supporté. Veuillez choisir une image PNG, JPG/JPEG ou BMP.")
-
-    # Nom stable : V<ID>.png (l'ID vient de SQLite, donc ne bouge pas)
-    out_name = f"V{int(vehicle_id)}.png" if vehicle_id else f"Vtmp_{uuid.uuid4().hex[:8]}.png"
-    dst = os.path.join(VEHICLE_PHOTOS_DIR, out_name)
-
-    try:
-        # Pillow est déjà utilisé dans l'application (Image/ImageTk).
-        from PIL import Image, ImageOps  # type: ignore
-        img = Image.open(src_path)
-        # Corrige l'orientation EXIF (souvent utile pour les JPG)
-        try:
-            img = ImageOps.exif_transpose(img)
-        except Exception:
-            pass
-        img = img.convert("RGBA")
-        img.save(dst, format="PNG", optimize=True)
-    except Exception:
-        # Fallback minimal : si ce n'est pas un PNG, Tkinter ne pourra pas le lire.
-        if ext_l != ".png":
-            raise ValueError("Impossible de convertir l'image. Veuillez installer Pillow ou utiliser un PNG.")
-        shutil.copy2(src_path, dst)
-
-    return out_name
+    return store_vehicle_photo(src_path, VEHICLE_PHOTOS_DIR)
 
 
 
@@ -907,7 +879,16 @@ class GarageApp(tk.Tk):
             messagebox.showerror("DB introuvable", f"Impossible de trouver :\n{DB_FILE}\n\nLa base est créée automatiquement dans le dossier de données utilisateur.")
             raise SystemExit(1)
 
-        _ensure_schema()
+        try:
+            _ensure_schema()
+        except MigrationError as exc:
+            messagebox.showerror(
+                "Mise à jour de la base impossible",
+                "Garage n'a pas pu mettre à jour votre base de données.\n"
+                "Vos données n'ont pas été modifiées.\n\n"
+                f"{exc}",
+            )
+            raise SystemExit(1)
         cleanup_orphan_vehicle_photos()
         _ensure_assets_dir()
 
@@ -2168,11 +2149,11 @@ class GarageApp(tk.Tk):
         photo_file = existing["photo_file"] if existing else None
 
         if self._veh_mode == "add":
-            # 1) Crée d'abord le véhicule pour obtenir un ID stable (sert aussi à nommer la photo)
+            # 1) Crée d'abord le véhicule pour obtenir son ID
             vid = insert_vehicle(nom, marque, modele, motorisation, energie, annee, immat, photo_file=None)
             self.active_vehicle_id = vid
 
-            # 2) Si une photo a été choisie : copie avec un nom stable V<ID>.png, puis update
+            # 2) Si une photo a été choisie : copie (nom d'après le contenu), puis update
             if self._veh_photo_src_path:
                 try:
                     photo_file = _copy_vehicle_photo(self._veh_photo_src_path, vid)
@@ -2184,7 +2165,8 @@ class GarageApp(tk.Tk):
             self._set_status("Véhicule ajouté.")
 
         else:
-            # Edition : si nouvelle photo choisie, on écrase V<ID>.png
+            # Edition : si nouvelle photo choisie, elle remplace la précédente
+            # (l'ancien fichier devenu orphelin sera nettoyé au démarrage)
             if self._veh_photo_src_path:
                 try:
                     photo_file = _copy_vehicle_photo(self._veh_photo_src_path, self.active_vehicle_id)

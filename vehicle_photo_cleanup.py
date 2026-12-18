@@ -5,17 +5,14 @@
 from __future__ import annotations
 
 import os
-import re
 
 from app_paths import VEHICLE_PHOTOS_DIR
+from vehicle_photo_store import GARAGE_PHOTO_RE as _GARAGE_PHOTO_RE
 from vehicle_repository import list_vehicles
 
 
-_GARAGE_PHOTO_RE = re.compile(r"^V\d+\.png$")
-
-
 def cleanup_orphan_vehicle_photos():
-    """Supprime les fichiers V<ID>.png non référencés par un véhicule."""
+    """Supprime les photos créées par Garage (V<ID>.png, P<empreinte>.png) non référencées."""
     try:
         rows = list_vehicles()
     except Exception:
