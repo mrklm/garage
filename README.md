@@ -49,17 +49,21 @@ https://github.com/mrklm/garage/releases
   - `Garage v5.2.0 linux-x86_64.tar.gz.sha`
   - `SHA256SUMS-Garage-v5.2.0.txt`
 
-- **macOS**  
-  - `Garage-5.2.0-macOS-x86_64.dmg`
-  - `Garage-5.2.0-macOS-x86_64.dmg.sha`
+- **macOS** (Mac Intel ; fonctionne aussi sur Mac Apple Silicon via Rosetta)  
+  | Votre macOS | Fichier à télécharger |
+  |---|---|
+  | Sonoma (14) ou plus récent | `Garage-5.2.0-macOS-x86_64.dmg` |
+  | Big Sur (11) à Ventura (13) | `Garage-5.2.0-macOS-legacy-x86_64.dmg` |
+  | Catalina (10.15) | `Garage-5.2.0-macOS-catalina-x86_64.dmg` |
+
+  Chaque fichier `.dmg` est accompagné de son empreinte `.dmg.sha`.
 
 - **Windows**  
   - `Garage-v5.2.0-windows-x86_64.zip`
   - `Garage-v5.2.0-windows-x86_64.zip.sha`
 
-La release standard contient les builds macOS moderne, Linux et Windows.
-Une version macOS High Sierra sera publiée séparément lorsqu'elle sera disponible.
-Elle ne fait pas partie de la release standard.
+La release standard contient les builds macOS moderne, Linux et Windows ;
+les versions macOS Big Sur et Catalina sont compilées à part et ajoutées à la release.
 
 ---
 

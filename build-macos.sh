@@ -170,12 +170,23 @@ rm -f "$DMG_PATH"
 
 # DMG compressé (UDZO). En CI, hdiutil peut répondre "Resource busy" de façon
 # transitoire : on limite donc le retry à la création du DMG.
+# Sur macOS récent, juste après la compilation, hdiutil peut sous-estimer la
+# taille nécessaire (« Plus d'espace libre sur le périphérique ») : à partir
+# de la 2e tentative, la taille de l'image est donnée explicitement.
+STAGE_MB="$(du -sm "$STAGE_DIR" | cut -f1)"
+DMG_SIZE_MB=$(( STAGE_MB * 3 / 2 + 20 ))
 for attempt in 1 2 3; do
   echo "==> hdiutil create tentative ${attempt}/3"
   rm -f "$TMP_DMG_PATH"
+  SIZE_ARGS=()
+  if [[ "$attempt" != "1" ]]; then
+    SIZE_ARGS=(-size "${DMG_SIZE_MB}m")
+    echo "    taille explicite : ${DMG_SIZE_MB} Mo"
+  fi
   if hdiutil create \
     -volname "$VOL_NAME" \
     -srcfolder "$STAGE_DIR" \
+    ${SIZE_ARGS[@]+"${SIZE_ARGS[@]}"} \
     -ov \
     -format UDZO \
     "$TMP_DMG_PATH" >/dev/null; then

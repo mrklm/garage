@@ -38,9 +38,19 @@ High Sierra builds are not part of the standard release workflow.
 
 ## macOS compatibility
 
+The modern profile (`requirements-build.txt`, numpy 2.4) requires macOS 14 Sonoma or newer: the numpy wheels declare a minimum of macOS 14.
+
 The legacy macOS profile targets Big Sur or newer with `MACOSX_DEPLOYMENT_TARGET=11.0`.
 
-Catalina (`10.15`) may be tested by lowering `MACOSX_DEPLOYMENT_TARGET`, but the result also depends on Python, Tk, PyInstaller, matplotlib, numpy, and Pillow compatibility.
+Catalina (`10.15`) is built on a Catalina Mac with python.org Python 3.12 and the legacy requirements (tested with 5.2.0):
+
+```bash
+MACOSX_DEPLOYMENT_TARGET=10.15 ./build-macos.sh -v 5.2.0 --flavor catalina
+```
+
+The Pillow 10.2 `libXau` dylib declares macOS 12 but loads fine on Catalina and Big Sur.
+
+On recent macOS, `hdiutil` may fail right after the build with "No space left on device"; `build-macos.sh` then retries with an explicit image size.
 
 For maximum compatibility with an older macOS release, build on the oldest macOS version you want to support.
 

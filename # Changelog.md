@@ -21,6 +21,14 @@ Le format est inspiré de *Keep a Changelog* et le versionnement suit une logiqu
 - Un poste encore en 5.1.x reste compris pendant la transition
   (modifications et suppressions dans les deux sens).
 
+### Compilation
+
+- macOS : nouvelle version pour Catalina (10.15) ; la version standard
+  exige macOS 14 Sonoma (numpy 2.4), Big Sur à Ventura utilisent la
+  version legacy. Tableau de choix dans le README.
+- build-macos.sh : taille du DMG donnée explicitement si hdiutil échoue
+  faute de place (macOS récent, juste après la compilation).
+
 ### Tests
 
 - Synchro à 2, 3 et 4 postes, y compris saisies et synchros aléatoires,
