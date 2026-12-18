@@ -3,6 +3,23 @@
 Toutes les modifications notables de ce projet sont documentées dans ce fichier.  
 Le format est inspiré de *Keep a Changelog* et le versionnement suit une logique sémantique pragmatique.
 
+## [5.1.4] – 2026-12-18
+
+### Ajouté
+
+- Aide intégrée : section « Synchronisation entre postes » (réglages,
+  sécurité, conflits, mise en route sur deux postes qui ont déjà des
+  données) et nouvelles questions fréquentes.
+- README : présentation de la synchronisation et lancement des tests.
+- BUILD.md : tests à lancer avant compilation et compatibilité Python 3.8.
+
+### Modifié
+
+- Aide et README : l'import d'une sauvegarde ne doit pas servir à
+  synchroniser deux postes.
+
+---
+
 ## [5.1.3] – 2026-12-18
 
 ### Ajouté

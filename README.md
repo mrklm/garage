@@ -2,7 +2,7 @@
 
 ![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS-lightgrey)
 ![License](https://img.shields.io/badge/license-GPLv3-blue)
-![Version](https://img.shields.io/badge/version-5.1.3-green)
+![Version](https://img.shields.io/badge/version-5.1.4-green)
 
 
 **Garage** est une application simple et autonome pour suivre les informations essentielles de vos véhicules.
@@ -43,19 +43,19 @@ https://github.com/mrklm/garage/releases
 ### Applications standalone (recommandé)
 
 - **Linux**  
-  - `Garagev5.1.3-linux-x86_64.Appimage`
-  - `Garagev5.1.3-linux-x86_64.Appimage.sha`
-  - `Garage v5.1.3 linux-x86_64.tar.gz`
-  - `Garage v5.1.3 linux-x86_64.tar.gz.sha`
-  - `SHA256SUMS-Garage-v5.1.3.txt`
+  - `Garagev5.1.4-linux-x86_64.Appimage`
+  - `Garagev5.1.4-linux-x86_64.Appimage.sha`
+  - `Garage v5.1.4 linux-x86_64.tar.gz`
+  - `Garage v5.1.4 linux-x86_64.tar.gz.sha`
+  - `SHA256SUMS-Garage-v5.1.4.txt`
 
 - **macOS**  
-  - `Garage-5.1.3-macOS-x86_64.dmg`
-  - `Garage-5.1.3-macOS-x86_64.dmg.sha`
+  - `Garage-5.1.4-macOS-x86_64.dmg`
+  - `Garage-5.1.4-macOS-x86_64.dmg.sha`
 
 - **Windows**  
-  - `Garage-v5.1.3-windows-x86_64.zip`
-  - `Garage-v5.1.3-windows-x86_64.zip.sha`
+  - `Garage-v5.1.4-windows-x86_64.zip`
+  - `Garage-v5.1.4-windows-x86_64.zip.sha`
 
 La release standard contient les builds macOS moderne, Linux et Windows.
 Une version macOS High Sierra sera publiée séparément lorsqu'elle sera disponible.
@@ -68,15 +68,15 @@ Elle ne fait pas partie de la release standard.
 ### Option 1 — AppImage (recommandé)
 
 ```bash
-chmod +x Garagev5.1.3-linux-x86_64.Appimage
-./Garagev5.1.3-linux-x86_64.Appimage
+chmod +x Garagev5.1.4-linux-x86_64.Appimage
+./Garagev5.1.4-linux-x86_64.Appimage
 ```
 
 ### Option 2 — Archive `.tar.gz`
 
 ```bash
-tar -xzf "Garage v5.1.3 linux-x86_64.tar.gz"
-cd "Garage v5.1.3 linux-x86_64"
+tar -xzf "Garage v5.1.4 linux-x86_64.tar.gz"
+cd "Garage v5.1.4 linux-x86_64"
 ./Garage
 ```
 
@@ -110,6 +110,20 @@ Garage propose une fonction intégrée dans `Paramètres > Données`.
 - `Importer une sauvegarde` restaure les données et les photos depuis l'archive sélectionnée.
 - Une sauvegarde de sécurité est créée automatiquement avant import.
 - Après une restauration réussie, Garage demande un redémarrage.
+- L'import remplace toute la base : il ne doit pas servir à synchroniser deux postes.
+
+### Synchronisation entre plusieurs postes
+
+Garage peut partager les mêmes véhicules entre plusieurs ordinateurs (par exemple Linux et macOS) via un dossier commun : dossier Syncthing, partage NAS/SMB, etc.
+
+- Réglage dans `Paramètres > Données` : nom du poste et dossier d'échange (le même sur chaque poste).
+- Chaque poste écrit uniquement son propre fichier dans le sous-dossier `garage/` ; la base `garage.db` n'y est jamais copiée.
+- Synchronisation automatique (démarrage, toutes les minutes, après une modification, à la fermeture), véhicule par véhicule.
+- Un véhicule modifié sur deux postes avant synchronisation produit un conflit : rien n'est écrasé, l'utilisateur choisit.
+- Sauvegarde complète de la base avant chaque synchronisation qui la modifie (10 dernières conservées dans `backups/`).
+- Dossier indisponible (partage non monté, poste hors du réseau) : l'application fonctionne normalement et synchronise plus tard.
+
+**Mise en route sur deux postes qui ont déjà des données** : installer la nouvelle version sur le premier poste et la lancer, exporter une sauvegarde, l'importer sur le second poste (sans rien saisir entre-temps), puis choisir le même dossier d'échange sur les deux postes. La procédure détaillée figure dans l'aide intégrée.
 
 ---
 
@@ -137,7 +151,14 @@ source .venv/bin/activate
 python3 -m pip install -r requirements.txt
 ```
 
-### 3. Lancer l’application sur macOS / Linux
+### 3. Lancer les tests (optionnel)
+```bash
+python3 -m unittest discover -s tests -t .
+```
+
+Les tests utilisent des données temporaires et ne touchent jamais à votre base.
+
+### 4. Lancer l’application sur macOS / Linux
 ```bash
 python3 garage.py
 ```

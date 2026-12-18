@@ -9,6 +9,16 @@ Garage keeps one code branch. Compatibility differences are handled by build pro
 - `linux`: Ubuntu build for AppImage and tar.gz.
 - `windows`: Windows build for portable zip.
 
+## Before building
+
+Run the test suite (it uses temporary data only):
+
+```bash
+python3 -m unittest discover -s tests -t .
+```
+
+The code must stay compatible with Python 3.8 syntax (possible High Sierra build); a test checks it.
+
 ## Standard release
 
 The standard release is produced by the GitHub Actions workflow when a version tag is pushed:
@@ -34,7 +44,7 @@ GitHub-hosted `macos-13` runners are not reliable enough for the legacy profile.
 
 ```bash
 python3 -m pip install -r requirements-build-macos-legacy.txt
-MACOSX_DEPLOYMENT_TARGET=11.0 ./build-macos.sh -v 5.1.3 --flavor legacy
+MACOSX_DEPLOYMENT_TARGET=11.0 ./build-macos.sh -v 5.1.4 --flavor legacy
 ```
 
 High Sierra compatibility must be built and published separately from the standard macOS/Linux/Windows release, with a clearly distinct artifact name such as `high-sierra` or `legacy`.

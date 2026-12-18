@@ -247,6 +247,10 @@ Garage fonctionne entièrement en local :
 
 Vos données restent sur votre ordinateur.
 
+Si vous activez la synchronisation entre postes, Garage copie des fichiers
+d'échange dans le dossier partagé que vous avez choisi (par exemple sur
+votre NAS). Rien n'est envoyé sur Internet par Garage.
+
 ---
 
 💾 Paramètres > Données
@@ -268,6 +272,84 @@ Après une importation réussie, Garage vous demande de redémarrer
 l'application pour utiliser les données restaurées.
 
 💡 Une sauvegarde régulière vous garantit tranquillité et sécurité.
+
+⚠️ L'importation remplace toute la base : elle ne doit pas servir à
+synchroniser deux postes. Utilisez pour cela la synchronisation ci-dessous.
+
+---
+
+🔄 Synchronisation entre postes
+
+Garage peut être utilisé sur plusieurs ordinateurs (par exemple un PC
+Linux et un Mac) qui partagent les mêmes véhicules.
+
+La synchronisation passe par un dossier partagé entre les postes :
+un dossier synchronisé (Syncthing…) ou un partage réseau (NAS, SMB).
+
+- Chaque poste écrit son propre fichier dans le sous-dossier « garage »
+  de ce dossier partagé.
+- La base de données elle-même n'est jamais copiée dans le dossier partagé.
+- La synchronisation est automatique : au démarrage, toutes les minutes,
+  quelques secondes après une modification, et à la fermeture.
+- L'unité de synchronisation est le véhicule : sa version la plus récente
+  remplace l'ancienne, avec ses pleins, entretiens et préconisations.
+- Les photos sont copiées automatiquement.
+
+Le réglage se trouve dans Paramètres > Données :
+
+- Nom de ce poste : un nom lisible (par exemple « inspiron » ou « macbook »).
+- Dossier d'échange : choisissez le même dossier partagé sur chaque poste.
+  La première fois, Garage vous demande l'autorisation d'y créer le
+  sous-dossier « garage ».
+- Synchroniser maintenant : lance une synchronisation sans attendre.
+
+L'état de la synchronisation est affiché en haut à droite de la fenêtre,
+à côté du bouton Paramètres. Un clic sur cet indicateur ouvre les réglages,
+ou les conflits s'il y en a.
+
+🛟 Sécurité
+
+- Avant chaque synchronisation qui modifie vos données, Garage fait une
+  sauvegarde complète de la base (les 10 dernières sont conservées dans
+  le dossier backups de vos données).
+- Avant de supprimer un véhicule supprimé sur un autre poste, Garage en
+  garde une copie (dossier backups/suppressions).
+- Si le dossier partagé est indisponible (ordinateur hors de la maison,
+  partage non monté), Garage fonctionne normalement et synchronise plus tard.
+
+⚖️ Conflits
+
+Un conflit apparaît quand le même véhicule a été modifié sur deux postes
+avant qu'ils aient pu se synchroniser. Garage n'écrase alors rien et vous
+demande de choisir :
+
+- garder la version de ce poste ;
+- prendre la version de l'autre poste ;
+- conserver les deux : la version de l'autre poste devient un nouveau
+  véhicule « (copie …) », que vous pourrez supprimer après comparaison.
+
+Si un véhicule a été supprimé sur un poste et modifié sur l'autre, Garage
+vous demande s'il faut le conserver ou accepter la suppression.
+
+💡 Pour éviter les conflits, chaque personne saisit de préférence les
+informations de son propre véhicule.
+
+🚀 Mise en route sur deux postes qui ont déjà des données
+
+Si les deux postes contiennent déjà les mêmes véhicules, suivez cet ordre
+une seule fois :
+
+1. Sur le premier poste (celui dont les données font référence), installez
+   la nouvelle version de Garage et lancez-la une fois.
+2. Sur ce premier poste, exportez une sauvegarde (Paramètres > Données).
+3. Sur le second poste, installez la nouvelle version, importez cette
+   sauvegarde, puis redémarrez Garage.
+   Ne saisissez rien sur le second poste entre les étapes 1 et 3.
+4. Sur chaque poste, choisissez le nom du poste et le même dossier
+   d'échange.
+
+Si le second poste ne contient encore aucun véhicule, les étapes 2 et 3
+sont inutiles : les véhicules arriveront à la première synchronisation.
 
 ---
 
@@ -321,6 +403,37 @@ saisir un entretien.
 
 ---
 
+🔄 L'indicateur affiche « dossier indisponible »
+
+Le dossier d'échange n'est pas accessible : partage réseau non monté,
+ordinateur hors de la maison ou NAS éteint.
+
+Garage continue de fonctionner normalement. La synchronisation reprend
+toute seule dès que le dossier est de nouveau accessible.
+
+Sur Mac, reconnectez si besoin le partage depuis le Finder
+(Aller > Se connecter au serveur).
+
+---
+
+🔄 Un véhicule est en double après une synchronisation
+
+Les deux postes avaient probablement des données sans avoir suivi la
+procédure de mise en route (voir « Synchronisation entre postes »).
+
+Comparez les deux véhicules, puis supprimez celui qui ne sert plus :
+la suppression sera transmise à l'autre poste.
+
+---
+
+🔄 Un conflit de synchronisation s'affiche
+
+Le même véhicule a été modifié sur deux postes. Aucune version n'a été
+perdue : cliquez sur l'indicateur en haut à droite, lisez la description
+du conflit et choisissez la version à conserver.
+
+---
+
 🍎 macOS bloque l'application au lancement
 
 - ⚙️ Cliquez sur Préférences Système
@@ -338,5 +451,6 @@ Garage, c'est :
 - 🚨 des rappels pour anticiper les opérations à prévoir
 - 📊 des graphiques pour suivre l'évolution dans le temps
 - 🔒 des données conservées localement
+- 🔄 une synchronisation entre vos postes, si vous le souhaitez
 
  🛣️ Bonne route avec Garage 🚦
