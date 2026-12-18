@@ -3,6 +3,28 @@
 Toutes les modifications notables de ce projet sont documentées dans ce fichier.  
 Le format est inspiré de *Keep a Changelog* et le versionnement suit une logique sémantique pragmatique.
 
+## [5.1.1] – 2026-12-18
+
+### Ajouté
+
+- Synchronisation multiposte (lot 2) : paquet complet d'un véhicule
+  (fiche, pleins, entretiens, préconisations, types et liens), avec une
+  empreinte identique d'un poste à l'autre pour un même contenu.
+- Application d'un véhicule reçu en bloc, en une seule transaction :
+  identifiants locaux renumérotés, vérification de l'empreinte, et retour
+  en arrière complet en cas d'anomalie.
+- Fusion des types d'entretien globaux par nom ; en cas de différence, la
+  modification la plus récente l'emporte.
+- Mise à jour automatique de la base en v2 : un identifiant stable pour
+  chaque type d'entretien, avec sauvegarde préalable.
+
+### Modifié
+
+- Les mises à jour techniques de la base ne comptent plus comme des
+  modifications de véhicule.
+
+---
+
 ## [5.1.0] – 2026-12-18
 
 ### Ajouté

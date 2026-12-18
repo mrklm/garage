@@ -1,9 +1,12 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""Migration du schéma pour la synchronisation multiposte (schéma v1).
+"""Migration du schéma pour la synchronisation multiposte.
 
 - Sauvegarde automatique de la base avant toute migration.
-- Chaque véhicule reçoit un UUID stable et des colonnes de suivi.
+- v1 : chaque véhicule reçoit un UUID stable et des colonnes de suivi.
+- v2 : chaque type d'entretien reçoit un UUID (les types propres à un véhicule
+  ne sont pas identifiables par leur nom : un véhicule peut en avoir deux
+  du même nom).
 - Des triggers SQLite incrémentent la version du véhicule à chaque écriture
   (pleins, entretiens, préconisations, types, liens de types), sauf pendant
   l'application d'une synchro (table sync_suspend non vide).
@@ -16,7 +19,7 @@ import uuid
 
 from db_backup import backup_database
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 
 class MigrationError(RuntimeError):
@@ -52,6 +55,10 @@ def _trigger_sql() -> list:
         "CREATE TRIGGER trg_sync_vehicules_uuid AFTER INSERT ON vehicules "
         "WHEN NEW.uuid IS NULL BEGIN "
         "UPDATE vehicules SET uuid = {} WHERE id = NEW.id; END".format(_NEW_UUID))
+    sql.append(
+        "CREATE TRIGGER trg_sync_entretien_types_uuid AFTER INSERT ON entretien_types "
+        "WHEN NEW.uuid IS NULL BEGIN "
+        "UPDATE entretien_types SET uuid = {} WHERE id = NEW.id; END".format(_NEW_UUID))
     sql.append(
         "CREATE TRIGGER trg_sync_vehicules_ins AFTER INSERT ON vehicules "
         "WHEN {} BEGIN {} END".format(_ACTIVE, _bump("id = NEW.id")))
@@ -92,7 +99,7 @@ def _trigger_sql() -> list:
     # period_days...) ; la mise à jour interne de updated_at ne relance pas le trigger.
     sql.append(
         "CREATE TRIGGER trg_sync_entretien_types_upd AFTER UPDATE ON entretien_types "
-        "WHEN {a} AND OLD.updated_at IS NEW.updated_at "
+        "WHEN {a} AND OLD.updated_at IS NEW.updated_at AND OLD.uuid IS NEW.uuid "
         "BEGIN UPDATE entretien_types SET updated_at = {now} WHERE id = NEW.id; "
         "{b} END".format(a=_ACTIVE, now=_NOW, b=_bump(linked)))
     # Les véhicules liés sont aussi touchés par les cascades (liens supprimés,
@@ -146,19 +153,37 @@ def _migrate_v1(conn: sqlite3.Connection, poste_name: str) -> None:
     conn.execute("CREATE TABLE IF NOT EXISTS sync_suspend(x INTEGER)")
     conn.execute("CREATE TABLE IF NOT EXISTS sync_local(key TEXT PRIMARY KEY, value TEXT)")
 
-    rows = conn.execute("SELECT id FROM vehicules WHERE uuid IS NULL").fetchall()
-    for (vid,) in rows:
-        conn.execute("UPDATE vehicules SET uuid=? WHERE id=?", (str(uuid.uuid4()), vid))
+    _fill_missing_uuids(conn)
     conn.execute("UPDATE vehicules SET updated_at = {} WHERE updated_at IS NULL".format(_NOW))
     conn.execute("UPDATE vehicules SET updated_by = ? WHERE updated_by IS NULL", (poste_name,))
     conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_vehicules_uuid ON vehicules(uuid)")
 
 
-def _install_triggers(conn: sqlite3.Connection) -> None:
+def _migrate_v2(conn: sqlite3.Connection) -> None:
+    if "uuid" not in _columns(conn, "entretien_types"):
+        conn.execute("ALTER TABLE entretien_types ADD COLUMN uuid TEXT")
+    _fill_missing_uuids(conn)
+    conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_entretien_types_uuid ON entretien_types(uuid)")
+
+
+def _fill_missing_uuids(conn: sqlite3.Connection) -> None:
+    for table in ("vehicules", "entretien_types"):
+        if "uuid" not in _columns(conn, table):
+            continue
+        rows = conn.execute("SELECT id FROM {} WHERE uuid IS NULL".format(table)).fetchall()
+        for (row_id,) in rows:
+            conn.execute("UPDATE {} SET uuid=? WHERE id=?".format(table), (str(uuid.uuid4()), row_id))
+
+
+def _drop_triggers(conn: sqlite3.Connection) -> None:
     names = [r[0] for r in conn.execute(
         "SELECT name FROM sqlite_master WHERE type='trigger' AND name LIKE 'trg_sync_%'")]
     for name in names:
         conn.execute("DROP TRIGGER IF EXISTS {}".format(name))
+
+
+def _install_triggers(conn: sqlite3.Connection) -> None:
+    _drop_triggers(conn)
     for stmt in _trigger_sql():
         conn.execute(stmt)
 
@@ -178,7 +203,8 @@ def migrate_sync_schema(db_path: str, poste_name: str) -> str | None:
 
         if version < SCHEMA_VERSION and _has_user_data(conn):
             try:
-                backup_path = backup_database(conn, db_path, "garage-avant-migration-v1")
+                backup_path = backup_database(
+                    conn, db_path, "garage-avant-migration-v{}".format(SCHEMA_VERSION))
             except Exception as exc:
                 raise MigrationError(
                     "La sauvegarde automatique de la base a échoué. "
@@ -187,14 +213,18 @@ def migrate_sync_schema(db_path: str, poste_name: str) -> str | None:
 
         try:
             conn.execute("BEGIN IMMEDIATE")
+            # Les triggers sont retirés pendant la migration (réinstallés à la fin) :
+            # les mises à jour techniques ne comptent pas comme des modifications.
+            _drop_triggers(conn)
             if version < 1:
                 _migrate_v1(conn, poste_name)
+            if version < 2:
+                _migrate_v2(conn)
             # À chaque démarrage : nom du poste courant, triggers à jour,
             # véhicules éventuellement restés sans UUID.
             conn.execute("INSERT OR REPLACE INTO sync_local(key, value) VALUES ('poste_name', ?)",
                          (poste_name,))
-            for (vid,) in conn.execute("SELECT id FROM vehicules WHERE uuid IS NULL").fetchall():
-                conn.execute("UPDATE vehicules SET uuid=? WHERE id=?", (str(uuid.uuid4()), vid))
+            _fill_missing_uuids(conn)
             conn.execute("DELETE FROM sync_suspend")
             _install_triggers(conn)
             if version < SCHEMA_VERSION:

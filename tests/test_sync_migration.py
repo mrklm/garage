@@ -51,6 +51,8 @@ class MigrationTest(TempDbTestCase):
                 cols = [r[1] for r in conn.execute("PRAGMA table_info({})".format(t))]
                 keep = [c for c in cols if c not in ("uuid", "sync_version", "updated_at",
                                                     "updated_by", "sync_base_hash")]
+                if not keep:
+                    continue
                 out[t] = conn.execute("SELECT {} FROM {} ORDER BY 1, 2".format(
                     ", ".join(keep), t)).fetchall()
             return out
@@ -72,7 +74,8 @@ class MigrationTest(TempDbTestCase):
 
         backups = self.backups()
         self.assertEqual(len(backups), 1)
-        self.assertTrue(backups[0].startswith("garage-avant-migration-v1-"))
+        self.assertTrue(backups[0].startswith(
+            "garage-avant-migration-v{}-".format(sync_schema.SCHEMA_VERSION)))
         backup_path = os.path.join(self.tmpdir, "backups", backups[0])
         self.assertEqual(self._dump(backup_path), before)
         conn = sqlite3.connect(backup_path)
@@ -138,6 +141,42 @@ class MigrationTest(TempDbTestCase):
         database._ensure_schema()  # le démarrage suivant réussit
         self.assertEqual(self._user_version(), sync_schema.SCHEMA_VERSION)
         self.assertEqual(self._dump(), before)
+
+    def test_passage_v1_vers_v2_sans_fausse_modification(self):
+        """Une base 5.1.0 (schéma v1, triggers v1) passe en v2 sans rien marquer comme modifié."""
+        self._fill_old_db()
+        database._ensure_schema()
+        conn = self.connect()
+        conn.executescript("""
+            DROP TRIGGER trg_sync_entretien_types_uuid;
+            DROP TRIGGER trg_sync_entretien_types_upd;
+            DROP INDEX idx_entretien_types_uuid;
+            ALTER TABLE entretien_types DROP COLUMN uuid;
+            CREATE TRIGGER trg_sync_entretien_types_upd AFTER UPDATE ON entretien_types
+              WHEN NOT EXISTS (SELECT 1 FROM sync_suspend) AND OLD.updated_at IS NEW.updated_at
+              BEGIN UPDATE entretien_types SET updated_at = 'MODIFIE' WHERE id = NEW.id;
+                    UPDATE vehicules SET sync_version = sync_version + 1; END;
+            PRAGMA user_version = 1;
+        """)
+        conn.close()
+        before_v = [tuple(r) for r in self.query("SELECT id, sync_version, updated_at FROM vehicules")]
+        before_t = [tuple(r) for r in self.query("SELECT id, updated_at FROM entretien_types")]
+
+        database._ensure_schema()
+
+        self.assertEqual(self._user_version(), 2)
+        self.assertEqual([tuple(r) for r in self.query("SELECT id, sync_version, updated_at FROM vehicules")],
+                         before_v)
+        self.assertEqual([tuple(r) for r in self.query("SELECT id, updated_at FROM entretien_types")], before_t)
+        uuids = [r[0] for r in self.query("SELECT uuid FROM entretien_types")]
+        self.assertTrue(all(uuids))
+        self.assertEqual(len(set(uuids)), len(uuids))
+        self.assertTrue(any(n.startswith("garage-avant-migration-v2-") for n in self.backups()))
+
+    def test_nouveau_type_recoit_un_uuid(self):
+        database._ensure_schema()
+        self.execute("INSERT INTO entretien_types(nom) VALUES ('Pneus')")
+        self.assertEqual(len(self.query("SELECT uuid FROM entretien_types")[0][0]), 36)
 
     def test_vehicule_reste_sans_uuid_est_corrige_au_demarrage(self):
         database._ensure_schema()
