@@ -3,6 +3,30 @@
 Toutes les modifications notables de ce projet sont documentées dans ce fichier.  
 Le format est inspiré de *Keep a Changelog* et le versionnement suit une logique sémantique pragmatique.
 
+## [5.1.3] – 2026-12-18
+
+### Ajouté
+
+- Synchronisation multiposte (lot 4) : section « Synchronisation entre
+  postes » dans `Paramètres > Données` (nom du poste, choix et activation
+  du dossier d'échange, état, synchronisation immédiate).
+- Synchronisation automatique en arrière-plan : au démarrage, toutes les
+  60 s, quelques secondes après une modification, et à la fermeture.
+  L'interface ne se fige jamais, même si le partage ne répond plus.
+- Indicateur discret dans la barre de navigation (dernière synchro,
+  dossier indisponible, conflits à résoudre), masqué si la synchro n'est
+  pas configurée.
+- Fenêtre de résolution des conflits, avec confirmation de chaque choix.
+
+### Modifié
+
+- La synchronisation attend la fin d'une saisie en cours. Si le véhicule
+  affiché n'a pas changé, les champs en cours de saisie sont conservés.
+- L'import d'une sauvegarde rappelle qu'il ne sert pas à synchroniser, et
+  suspend la synchronisation jusqu'au redémarrage.
+
+---
+
 ## [5.1.2] – 2026-12-18
 
 ### Ajouté

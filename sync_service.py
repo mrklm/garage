@@ -54,6 +54,7 @@ class SyncReport:
         self.created = []           # noms des véhicules reçus (nouveaux)
         self.updated = []           # noms des véhicules remplacés
         self.deleted = []           # noms des véhicules supprimés
+        self.changed_uuids = []     # UUID des véhicules créés, remplacés ou supprimés
         self.deferred = []          # en attente (photo pas encore arrivée)
         self.conflicts = []         # conflits en attente (voir list_conflicts)
         self.errors = []            # anomalies non bloquantes
@@ -273,12 +274,14 @@ def _apply_actions(conn, db_path, photos_dir, root, remote, actions, globals_cha
                     conn.execute("DELETE FROM sync_conflicts WHERE uuid=?", (rec["uuid"],))
                     (report.created if a[2] == "created" else report.updated).append(
                         rec["data"]["vehicle"].get("nom"))
+                    report.changed_uuids.append(rec["uuid"])
                 elif kind == "delete":
                     uuid, T, nom = a[1], a[2], a[3]
                     conn.execute("DELETE FROM vehicules WHERE uuid=?", (uuid,))
                     _insert_tombstone(conn, T)
                     conn.execute("DELETE FROM sync_conflicts WHERE uuid=?", (uuid,))
                     report.deleted.append(nom)
+                    report.changed_uuids.append(uuid)
                 elif kind == "set_base":
                     set_base_hash(conn, a[1], a[2])
                 elif kind == "clear_conflict":

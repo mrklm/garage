@@ -252,3 +252,13 @@ def migrate_sync_schema(db_path: str, poste_name: str) -> str | None:
     finally:
         conn.close()
     return backup_path
+
+
+def set_local_poste_name(db_path: str, poste_name: str) -> None:
+    """Nom du poste utilisé par les triggers (updated_by), après un renommage."""
+    conn = sqlite3.connect(db_path)
+    try:
+        conn.execute("INSERT OR REPLACE INTO sync_local(key, value) VALUES ('poste_name', ?)", (poste_name,))
+        conn.commit()
+    finally:
+        conn.close()

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-Garage — v5.1.2 (clean, single-file)
+Garage — v5.1.3 (clean, single-file)
 
 Données utilisateur :
 - Base de données : garage.db dans le dossier utilisateur
@@ -96,6 +96,7 @@ from vehicle_repository import (
 )
 from vehicle_photo_cleanup import cleanup_orphan_vehicle_photos
 from sync_schema import MigrationError
+from sync_ui import ConflictDialog, SyncController, SyncIndicator, SyncSettingsPanel
 from vehicle_photo_store import store_vehicle_photo
 from value_utils import _safe_float, _safe_int
 
@@ -195,7 +196,7 @@ def read_text_file_safely(path: str) -> str:
     except Exception:
         return ""
 
-APP_TITLE = "Garage v5.1.2"
+APP_TITLE = "Garage v5.1.3"
 
 
 # ----------------- Helpers -----------------
@@ -909,8 +910,19 @@ class GarageApp(tk.Tk):
 
         self.status = tk.StringVar(value="")
 
+        # Synchronisation multiposte (démarre une fois l'interface construite).
+        self.sync = SyncController(self, DB_FILE, VEHICLE_PHOTOS_DIR, APP_TITLE.rsplit("v", 1)[-1])
+
         self._build_ui()
         self._refresh_all()
+
+        self.protocol("WM_DELETE_WINDOW", self._on_close)
+        if sys.platform == "darwin":
+            try:
+                self.createcommand("tk::mac::Quit", self._on_close)
+            except Exception:
+                pass
+        self.sync.start()
 
     def _apply_platform_theme(self) -> None:
         import sys
@@ -1136,6 +1148,8 @@ class GarageApp(tk.Tk):
         self.btn_nav_pleins.grid(row=0, column=1, sticky="w", padx=(0, 6))
         self.btn_nav_ent.grid(row=0, column=2, sticky="w", padx=(0, 6))
         self.btn_nav_graphs.grid(row=0, column=3, sticky="w")
+        self.sync_indicator = SyncIndicator(self.main_nav_bar, self.sync, self._on_sync_indicator_click)
+        self.sync_indicator.grid(row=0, column=4, sticky="e", padx=(6, 12))
         self.btn_nav_settings.grid(row=0, column=5, sticky="e")
 
         self.main_page_area = ttk.Frame(self.main_shell)
@@ -1329,6 +1343,11 @@ class GarageApp(tk.Tk):
             command=self._import_backup_dialog,
         )
         self.btn_import_backup.grid(row=0, column=1, padx=(10, 0))
+
+        self.settings_data_tab.rowconfigure(0, weight=0)
+        self.settings_data_tab.rowconfigure(2, weight=1)
+        self.sync_panel = SyncSettingsPanel(self.settings_data_tab, self.sync, self._open_sync_conflicts)
+        self.sync_panel.grid(row=1, column=0, sticky="ew", pady=(16, 0))
 
     def _build_settings_maintenance(self):
         self.settings_maintenance_tab.columnconfigure(0, weight=1)
@@ -1532,6 +1551,8 @@ class GarageApp(tk.Tk):
             "Les véhicules, pleins, entretiens et photos actuels seront remplacés.\n\n"
             "Une sauvegarde de sécurité de vos données actuelles sera créée automatiquement\n"
             "avant l'importation.\n\n"
+            "L'importation ne doit pas servir à synchroniser deux postes : utilisez pour cela\n"
+            "la synchronisation (Paramètres > Données).\n\n"
             "Voulez-vous vraiment continuer ?",
             icon="warning",
             default=messagebox.NO,
@@ -1549,6 +1570,7 @@ class GarageApp(tk.Tk):
             )
             return
 
+        self.sync.pause()  # la base a été remplacée : plus de synchro avant redémarrage
         messagebox.showinfo(
             "Importation terminée",
             "La sauvegarde a été importée avec succès.\n\n"
@@ -3464,6 +3486,11 @@ class GarageApp(tk.Tk):
             self._show_empty_state()
             return
 
+        self._update_vehicle_choices()
+        self._refresh_all_tabs_after_vehicle_change(source="init")
+
+    def _update_vehicle_choices(self):
+        """Libellés des listes de véhicules (sans toucher aux formulaires)."""
         self._vehicle_index_to_id = []
         labels = []
         for r in self.vehicles_rows:
@@ -3483,8 +3510,6 @@ class GarageApp(tk.Tk):
         self.graph_vehicle_cb["values"] = labels
         self.settings_preco_vehicle_cb["values"] = labels
         self.settings_maintenance_vehicle_cb["values"] = labels
-
-        self._refresh_all_tabs_after_vehicle_change(source="init")
 
     def _refresh_all_tabs_after_vehicle_change(self, source=""):
 
@@ -3540,6 +3565,97 @@ class GarageApp(tk.Tk):
             pass
 
         self._set_status("")
+
+    # ---------- Synchronisation multiposte ----------
+    def sync_is_busy(self) -> bool:
+        """Vrai pendant une saisie : la synchro attend la fin de l'édition."""
+        if getattr(self, "_veh_mode", "view") != "view":
+            return True
+        try:
+            return any(isinstance(w, (PleinEditor, EntretienEditor)) and w.winfo_exists()
+                       for w in self.winfo_children())
+        except Exception:
+            return False
+
+    def refresh_after_sync(self, report) -> None:
+        """Rafraîchit l'affichage après réception de modifications."""
+        self.vehicles_rows = list_vehicles()
+        ids = [int(r["id"]) for r in self.vehicles_rows]
+        active = self.active_vehicle_id
+        active_uuid = None
+        if active is not None:
+            try:
+                conn = _connect_db()
+                row = conn.execute("SELECT uuid FROM vehicules WHERE id=?", (int(active),)).fetchone()
+                conn.close()
+                active_uuid = row["uuid"] if row else None
+            except Exception:
+                active_uuid = None
+        if not ids:
+            self.active_vehicle_id = None
+            self._refresh_all()
+        elif active is None or active not in ids or active_uuid in (report.changed_uuids or []):
+            # Le véhicule affiché a changé : rafraîchissement complet.
+            if active is None or active not in ids:
+                self.active_vehicle_id = ids[0]
+            self._refresh_all()
+        else:
+            # Autre véhicule : listes et page Général seulement (saisies en cours préservées).
+            self._update_vehicle_choices()
+            idx = self._vehicle_index_to_id.index(active)
+            for cb in (self.veh_vehicle_cb, self.pl_vehicle_cb, self.ent_vehicle_cb, self.graph_vehicle_cb,
+                       self.settings_preco_vehicle_cb, self.settings_maintenance_vehicle_cb):
+                try:
+                    cb.current(idx)
+                except Exception:
+                    pass
+            try:
+                self._refresh_general_overview()
+            except Exception:
+                pass
+
+    def conflicts_appeared(self, count: int) -> None:
+        if messagebox.askyesno(
+            "Synchronisation",
+            "Un véhicule a été modifié à la fois sur ce poste et sur un autre.\n"
+            "Aucune version n'a été écrasée : votre choix est nécessaire.\n\n"
+            "Voulez-vous résoudre ce conflit maintenant ?" if count == 1 else
+            f"{count} véhicules ont été modifiés à la fois sur ce poste et sur un autre.\n"
+            "Aucune version n'a été écrasée : votre choix est nécessaire.\n\n"
+            "Voulez-vous résoudre ces conflits maintenant ?",
+        ):
+            self._open_sync_conflicts()
+
+    def _open_sync_conflicts(self) -> None:
+        ConflictDialog(self, self.sync, on_resolved=self._on_conflict_resolved)
+
+    def _on_conflict_resolved(self) -> None:
+        self.vehicles_rows = list_vehicles()
+        if self.vehicles_rows and (self.active_vehicle_id is None or
+                                   self.active_vehicle_id not in [int(r["id"]) for r in self.vehicles_rows]):
+            self.active_vehicle_id = int(self.vehicles_rows[0]["id"])
+        self._refresh_all()
+
+    def _on_sync_indicator_click(self) -> None:
+        if self.sync.conflict_count:
+            self._open_sync_conflicts()
+            return
+        self._show_settings()
+        try:
+            self.settings_nb.select(self.settings_data_tab)
+        except Exception:
+            pass
+
+    def _on_close(self) -> None:
+        """Dernière synchronisation (attente bornée), puis fermeture."""
+        try:
+            if self.sync.configured and not self.sync.paused:
+                self.title(APP_TITLE + " — synchronisation avant fermeture…")
+                self.update_idletasks()
+            self.sync.close()
+        except Exception:
+            pass
+        self.destroy()
 
 
 def main():
