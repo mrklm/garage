@@ -3,6 +3,29 @@
 Toutes les modifications notables de ce projet sont documentées dans ce fichier.  
 Le format est inspiré de *Keep a Changelog* et le versionnement suit une logique sémantique pragmatique.
 
+## [5.1.2] – 2026-12-18
+
+### Ajouté
+
+- Synchronisation multiposte (lot 3) : un fichier d'échange par poste,
+  écrit de façon atomique et seulement s'il a changé ; les photos sont
+  publiées et récupérées d'après leur contenu, puis vérifiées.
+- Décision véhicule par véhicule d'après les empreintes : réception,
+  remplacement en bloc ou conflit, sans jamais écraser en silence.
+- Suppressions propagées : une copie du véhicule (JSON et photo) est
+  gardée dans `backups/suppressions` avant toute suppression reçue.
+- Résolution des conflits : garder sa version, prendre l'autre, ou
+  conserver les deux.
+- Sauvegarde complète de la base avant chaque synchronisation qui la
+  modifie (10 dernières conservées).
+- Dossier d'échange absent ou non activé : rien n'est fait et rien n'est
+  créé ; les fichiers du Mac, temporaires ou en conflit Syncthing sont
+  ignorés.
+- Mise à jour automatique de la base en v3 (suivi des suppressions et
+  des conflits), avec sauvegarde préalable.
+
+---
+
 ## [5.1.1] – 2026-12-18
 
 ### Ajouté

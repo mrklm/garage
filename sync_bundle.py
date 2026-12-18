@@ -247,7 +247,7 @@ def export_global_types(conn: sqlite3.Connection) -> list:
 
 def export_tombstones(conn: sqlite3.Connection) -> list:
     return [dict(r) for r in conn.execute(
-        "SELECT uuid, version, deleted_at, deleted_by FROM sync_tombstones ORDER BY uuid")]
+        "SELECT uuid, version, deleted_at, deleted_by, base_hash FROM sync_tombstones ORDER BY uuid")]
 
 
 # ---------------------------------------------------------------- validation
@@ -290,10 +290,12 @@ def _resolve_global_type(conn: sqlite3.Connection, nom) -> int:
     return tid
 
 
-def merge_global_types(conn: sqlite3.Connection, remote_types: list) -> int:
+def merge_global_types(conn: sqlite3.Connection, remote_types: list, dry_run: bool = False) -> int:
     """Fusion par nom ; en cas de différence, la modification la plus récente gagne.
 
-    À appeler dans sync_transaction(). Retourne le nombre de types créés ou modifiés.
+    À appeler dans sync_transaction() (sauf dry_run : aucune écriture, le
+    résultat indique seulement s'il y aurait des changements).
+    Retourne le nombre de types créés ou modifiés.
     """
     changed = 0
     for t in remote_types or []:
@@ -304,11 +306,13 @@ def merge_global_types(conn: sqlite3.Connection, remote_types: list) -> int:
         remote_at = t.get("updated_at")
         tid = _find_global_type(conn, nom)
         if tid is None:
+            changed += 1
+            if dry_run:
+                continue
             conn.execute("INSERT INTO entretien_types(nom, owner_vehicle_id, period_km, period_months, "
                          "is_active, updated_at) VALUES (?, NULL, ?, ?, ?, ?)",
                          (values["nom"], values["period_km"], values["period_months"],
                           1 if values["is_active"] is None else values["is_active"], remote_at))
-            changed += 1
             continue
         local = conn.execute("SELECT nom, period_km, period_months, is_active, updated_at "
                              "FROM entretien_types WHERE id=?", (tid,)).fetchone()
@@ -316,11 +320,13 @@ def merge_global_types(conn: sqlite3.Connection, remote_types: list) -> int:
             continue
         local_at = local["updated_at"]
         if remote_at and (local_at is None or str(remote_at) > str(local_at)):
+            changed += 1
+            if dry_run:
+                continue
             conn.execute("UPDATE entretien_types SET nom=?, period_km=?, period_months=?, is_active=?, "
                          "updated_at=? WHERE id=?",
                          (values["nom"], values["period_km"], values["period_months"],
                           values["is_active"], remote_at, tid))
-            changed += 1
     return changed
 
 

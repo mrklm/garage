@@ -164,14 +164,15 @@ class MigrationTest(TempDbTestCase):
 
         database._ensure_schema()
 
-        self.assertEqual(self._user_version(), 2)
+        self.assertEqual(self._user_version(), sync_schema.SCHEMA_VERSION)
         self.assertEqual([tuple(r) for r in self.query("SELECT id, sync_version, updated_at FROM vehicules")],
                          before_v)
         self.assertEqual([tuple(r) for r in self.query("SELECT id, updated_at FROM entretien_types")], before_t)
         uuids = [r[0] for r in self.query("SELECT uuid FROM entretien_types")]
         self.assertTrue(all(uuids))
         self.assertEqual(len(set(uuids)), len(uuids))
-        self.assertTrue(any(n.startswith("garage-avant-migration-v2-") for n in self.backups()))
+        self.assertTrue(any(n.startswith("garage-avant-migration-v{}-".format(sync_schema.SCHEMA_VERSION))
+                            for n in self.backups()))
 
     def test_nouveau_type_recoit_un_uuid(self):
         database._ensure_schema()
