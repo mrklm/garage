@@ -249,6 +249,8 @@ class TextsTest(unittest.TestCase):
 
 
 def _display_available():
+    if os.environ.get("GARAGE_TESTS_NO_GUI"):  # ex. tests lancés par SSH sur un Mac
+        return False
     if not os.environ.get("DISPLAY") and not os.sys.platform.startswith(("win", "darwin")):
         return False
     try:

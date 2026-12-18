@@ -13,7 +13,9 @@ import sys
 import tempfile
 
 _TEST_DATA_HOME = tempfile.mkdtemp(prefix="garage-tests-")
-os.environ["XDG_DATA_HOME"] = _TEST_DATA_HOME
+os.environ["XDG_DATA_HOME"] = _TEST_DATA_HOME   # Linux
+os.environ["HOME"] = _TEST_DATA_HOME            # macOS (~/Library/Application Support)
+os.environ["APPDATA"] = _TEST_DATA_HOME         # Windows
 
 _ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if _ROOT not in sys.path:

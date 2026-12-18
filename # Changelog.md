@@ -12,6 +12,9 @@ Le format est inspiré de *Keep a Changelog* et le versionnement suit une logiqu
   données) et nouvelles questions fréquentes.
 - README : présentation de la synchronisation et lancement des tests.
 - BUILD.md : tests à lancer avant compilation et compatibilité Python 3.8.
+- Tests isolés aussi sous macOS et Windows (dossier personnel temporaire) ;
+  le test d'interface peut être désactivé (`GARAGE_TESTS_NO_GUI=1`), par
+  exemple pour des tests lancés par SSH.
 
 ### Modifié
 

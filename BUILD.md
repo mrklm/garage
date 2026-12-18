@@ -17,6 +17,10 @@ Run the test suite (it uses temporary data only):
 python3 -m unittest discover -s tests -t .
 ```
 
+Over SSH on a Mac, add `GARAGE_TESTS_NO_GUI=1` to skip the window test.
+
+The legacy build needs Apple's Command Line Tools (`lipo`, `install_name_tool` are called by PyInstaller).
+
 The code must stay compatible with Python 3.8 syntax (possible High Sierra build); a test checks it.
 
 ## Standard release
