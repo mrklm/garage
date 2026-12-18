@@ -144,6 +144,15 @@ def plan_remote(conn: sqlite3.Connection, remote: dict, photos_dir: str) -> list
                 actions.append(("set_base", uuid, rec["hash"]))
             if (uuid, poste) in stored:
                 actions.append(("clear_conflict", uuid))
+        elif rec["hash"] == L["base"] and rec.get("base_hash") == L["hash"]:
+            # Cas A-B-A : l'un est revenu à l'état commun précédent après avoir
+            # reçu la version de l'autre. Les empreintes ne tranchent pas, la
+            # version (incrémentée à chaque modification) désigne le plus récent.
+            rv = int(rec.get("version") or 0)
+            if rv > L["version"]:
+                actions.append(("apply", rec, "updated"))
+            elif rv == L["version"]:
+                conflict(uuid, CONFLICT_BOTH_MODIFIED, rec, L["nom"])
         elif rec["hash"] == L["base"]:
             pass                                                # rien de neuf là-bas
         elif L["hash"] == L["base"] or rec.get("base_hash") == L["hash"]:

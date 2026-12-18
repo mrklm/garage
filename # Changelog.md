@@ -3,6 +3,15 @@
 Toutes les modifications notables de ce projet sont documentées dans ce fichier.  
 Le format est inspiré de *Keep a Changelog* et le versionnement suit une logique sémantique pragmatique.
 
+## [5.1.5] – 2026-12-18
+
+### Corrigé
+
+- Synchro : une modification qui ramène un véhicule exactement à son état
+  précédent (par exemple un plein reçu de l'autre poste puis supprimé)
+  n'était pas transmise ; chaque poste gardait sa version. La version du
+  véhicule départage désormais ce cas.
+
 ## [5.1.4] – 2026-12-18
 
 ### Ajouté

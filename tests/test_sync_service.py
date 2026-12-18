@@ -183,6 +183,46 @@ class PropagationTest(SyncTestCase):
         self.assertNotEqual(self.a.vid(vu), self.b.vid(vu))
         self.assertEqual(self.a.hashes()[vu], self.b.hashes()[vu])
 
+    def _delete_plein(self, poste, km):
+        pid = poste.q("SELECT id FROM pleins WHERE km=?", (km,))[0][0]
+        with poste.use():
+            fuel_repository.delete_plein(pid)
+
+    def test_ajout_puis_suppression_en_face(self):
+        """Plein ajouté sur B, reçu puis supprimé sur A : B doit le perdre aussi.
+        Le contenu revient à l'état commun d'avant (cas A-B-A)."""
+        vu = self.shared()
+        self.b.add_plein(vu, 121000)
+        self.b.sync()
+        self.assertEqual(self.a.sync().updated, ["Biche"])
+        self._delete_plein(self.a, 121000)
+        self.a.sync()
+        rb = self.b.sync()
+        self.assertEqual(rb.updated, ["Biche"])
+        self.assertEqual(rb.conflicts, [])
+        self.assertEqual(self.b.q("SELECT COUNT(*) FROM pleins WHERE km=121000")[0][0], 0)
+        self.assertInSync()
+
+    def test_retour_arriere_local_non_ecrase(self):
+        """A reçoit un ajout de B puis le supprime avant que B ait relu :
+        le vieux fichier de B ne doit pas réimposer le plein sur A."""
+        vu = self.shared()
+        self.b.add_plein(vu, 121000)
+        self.b.sync()
+        self.a.sync()
+        self.b.sync()
+        self.b.add_plein(vu, 122000)
+        self.b.sync()
+        self.a.sync()
+        self._delete_plein(self.a, 122000)
+        self.a.sync()
+        self.a.sync()  # relit l'ancien fichier de B
+        self.assertEqual(self.a.q("SELECT COUNT(*) FROM pleins WHERE km=122000")[0][0], 0)
+        self.b.sync()
+        self.assertEqual(self.b.q("SELECT COUNT(*) FROM pleins WHERE km=122000")[0][0], 0)
+        self.assertEqual(self.b.q("SELECT COUNT(*) FROM pleins WHERE km=121000")[0][0], 1)
+        self.assertInSync()
+
 
 class ConflictTest(SyncTestCase):
 
