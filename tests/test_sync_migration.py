@@ -50,7 +50,8 @@ class MigrationTest(TempDbTestCase):
             for t in DATA_TABLES:
                 cols = [r[1] for r in conn.execute("PRAGMA table_info({})".format(t))]
                 keep = [c for c in cols if c not in ("uuid", "sync_version", "updated_at",
-                                                    "updated_by", "sync_base_hash")]
+                                                    "updated_by", "sync_base_hash", "sync_rev",
+                                                    "sync_rev_hash", "sync_history")]
                 if not keep:
                     continue
                 out[t] = conn.execute("SELECT {} FROM {} ORDER BY 1, 2".format(
@@ -141,6 +142,42 @@ class MigrationTest(TempDbTestCase):
         database._ensure_schema()  # le démarrage suivant réussit
         self.assertEqual(self._user_version(), sync_schema.SCHEMA_VERSION)
         self.assertEqual(self._dump(), before)
+
+    def test_passage_v3_vers_v4(self):
+        """Une base 5.1.x (schéma v3) reçoit les colonnes de révision sans autre changement."""
+        self._fill_old_db()
+        database._ensure_schema()
+        conn = self.connect()
+        conn.executescript("""
+            DROP TRIGGER trg_sync_vehicules_del;
+            ALTER TABLE vehicules DROP COLUMN sync_rev;
+            ALTER TABLE vehicules DROP COLUMN sync_rev_hash;
+            ALTER TABLE vehicules DROP COLUMN sync_history;
+            ALTER TABLE sync_tombstones DROP COLUMN rev;
+            ALTER TABLE sync_tombstones DROP COLUMN history;
+            PRAGMA user_version = 3;
+        """)
+        conn.close()
+        before = self._dump()
+        before_v = [tuple(r) for r in self.query("SELECT id, sync_version, updated_at, sync_base_hash FROM vehicules")]
+
+        database._ensure_schema()
+
+        self.assertEqual(self._user_version(), 4)
+        self.assertEqual(self._dump(), before)
+        self.assertEqual([tuple(r) for r in self.query(
+            "SELECT id, sync_version, updated_at, sync_base_hash FROM vehicules")], before_v)
+        self.assertTrue(any(n.startswith("garage-avant-migration-v4-") for n in self.backups()))
+        # Le trigger de suppression note la révision de l'état supprimé.
+        conn = self.connect()
+        conn.execute("UPDATE vehicules SET sync_rev='0123456789abcdef', sync_history='fedcba9876543210' WHERE id=1")
+        conn.execute("PRAGMA foreign_keys = ON")
+        conn.execute("DELETE FROM vehicules WHERE id=1")
+        conn.commit()
+        conn.close()
+        rev, hist = self.query("SELECT rev, history FROM sync_tombstones")[0]
+        self.assertRegex(rev, r"^[0-9a-f]{16}$")
+        self.assertEqual(hist, "fedcba9876543210 0123456789abcdef")
 
     def test_passage_v1_vers_v2_sans_fausse_modification(self):
         """Une base 5.1.0 (schéma v1, triggers v1) passe en v2 sans rien marquer comme modifié."""

@@ -9,8 +9,16 @@ postes pour un même contenu :
 - nombres normalisés (arrondis à 6 décimales, entier si valeur entière) ;
 - textes en Unicode NFC ;
 - listes triées ;
-- exclus : id, sync_version, updated_at, updated_by, sync_base_hash et
-  photo_file (la photo est représentée par l'empreinte de son contenu).
+- exclus : id, sync_version, updated_at, updated_by, sync_base_hash, les
+  révisions et photo_file (la photo est représentée par l'empreinte de son
+  contenu).
+
+Révisions : chaque état publié d'un véhicule porte un identifiant (rev) et la
+liste des révisions dont il descend (history). Un poste n'adopte une version
+reçue que si elle descend de la sienne ; deux versions dont aucune ne descend
+de l'autre forment un conflit. Contrairement aux empreintes, un identifiant de
+révision n'est jamais réutilisé : revenir à un contenu antérieur crée une
+nouvelle révision.
 
 Les colonnes anciennes non utilisées par l'application (photo_filename,
 description, period_days, custom_name, notes, period_*_override) ne sont pas
@@ -25,6 +33,7 @@ import json
 import math
 import os
 import re
+import secrets
 import sqlite3
 import unicodedata
 
@@ -38,6 +47,9 @@ ENTRETIEN_FIELDS = ("intervention", "date_iso", "km", "cout", "details", "kind",
 PRECO_FIELDS = ("texte", "created_at")
 
 _P_NAME_RE = re.compile(r"^P([0-9a-f]{16})\.png$")
+_REV_RE = re.compile(r"^[0-9a-f]{16}$")
+
+HISTORY_MAX = 200   # révisions ancestrales conservées par véhicule
 
 
 class BundleError(RuntimeError):
@@ -127,6 +139,96 @@ def photo_file_name(photo_id) -> str | None:
     return "P{}.png".format(photo_id) if photo_id else None
 
 
+# ---------------------------------------------------------------- révisions
+
+def new_rev() -> str:
+    return secrets.token_hex(8)
+
+
+def _is_rev(v) -> bool:
+    return isinstance(v, str) and bool(_REV_RE.match(v))
+
+
+def parse_history(value) -> list:
+    """Lignée (de la plus ancienne à la plus récente) depuis le texte stocké ou une liste."""
+    items = value.split() if isinstance(value, str) else (value if isinstance(value, list) else [])
+    return [r for r in items if _is_rev(r)]
+
+
+def merge_history(*parts) -> list:
+    """Concatène des lignées sans doublon (dernière occurrence gardée), bornée."""
+    out = []
+    for part in parts:
+        for r in (part if isinstance(part, list) else [part]):
+            if _is_rev(r):
+                if r in out:
+                    out.remove(r)
+                out.append(r)
+    return out[-HISTORY_MAX:]
+
+
+def history_text(revs: list) -> str:
+    return " ".join(merge_history(revs))
+
+
+def tombstone_default_rev(tomb) -> str:
+    """Révision d'une suppression enregistrée avant les révisions (identique sur tous les postes)."""
+    marker = "suppression:{}:{}".format(tomb.get("deleted_at") or "", tomb.get("deleted_by") or "")
+    return hashlib.sha256(marker.encode("utf-8")).hexdigest()[:16]
+
+
+def record_revision(rec: dict):
+    """(rev, lignée) d'un enregistrement reçu ; déduits des empreintes pour un poste en 5.1.x."""
+    rev = rec.get("rev")
+    if _is_rev(rev):
+        return rev, parse_history(rec.get("history"))
+    h, base = rec.get("hash") or "", rec.get("base_hash")
+    hist = [base[:16]] if isinstance(base, str) and base and base != h else []
+    return h[:16], hist
+
+
+def tombstone_revision(tomb: dict):
+    rev = tomb.get("rev")
+    if _is_rev(rev):
+        return rev, parse_history(tomb.get("history"))
+    base = tomb.get("base_hash")
+    return tombstone_default_rev(tomb), ([base[:16]] if isinstance(base, str) and base else [])
+
+
+def refresh_revisions(conn: sqlite3.Connection, photos_dir: str) -> int:
+    """Donne une nouvelle révision à chaque véhicule modifié ici depuis sa dernière révision.
+
+    Premier passage (base migrée) : la révision est déduite de l'état commun
+    connu, ou du contenu, pour que deux postes identiques aient la même.
+    Retourne le nombre de véhicules et de suppressions mis à jour.
+    """
+    updates, tomb_updates = [], []
+    for r in conn.execute("SELECT id, sync_rev, sync_rev_hash, sync_history, sync_base_hash FROM vehicules"):
+        h = vehicle_hash(conn, r["id"], photos_dir)
+        rev, rev_hash, hist = r["sync_rev"], r["sync_rev_hash"], parse_history(r["sync_history"])
+        if not _is_rev(rev) or not rev_hash:
+            base = r["sync_base_hash"]
+            rev_hash = base or h
+            rev = rev_hash[:16]
+        if h != rev_hash:
+            hist, rev, rev_hash = merge_history(hist, rev), new_rev(), h
+        if (rev, rev_hash, history_text(hist)) != (r["sync_rev"], r["sync_rev_hash"], r["sync_history"] or ""):
+            updates.append((rev, rev_hash, history_text(hist), r["id"]))
+    for t in conn.execute("SELECT * FROM sync_tombstones WHERE rev IS NULL"):
+        rev, hist = tombstone_revision(dict(t))
+        tomb_updates.append((rev, history_text(hist), t["uuid"]))
+    if updates or tomb_updates:
+        with sync_transaction(conn):
+            conn.executemany("UPDATE vehicules SET sync_rev=?, sync_rev_hash=?, sync_history=? WHERE id=?", updates)
+            conn.executemany("UPDATE sync_tombstones SET rev=?, history=? WHERE uuid=?", tomb_updates)
+    return len(updates) + len(tomb_updates)
+
+
+def set_revision(conn: sqlite3.Connection, vehicle_uuid: str, rev: str, history: list, rev_hash: str) -> None:
+    conn.execute("UPDATE vehicules SET sync_rev=?, sync_history=?, sync_rev_hash=? WHERE uuid=?",
+                 (rev, history_text(history), rev_hash, vehicle_uuid))
+
+
 # ---------------------------------------------------------------- connexion
 
 def connect(db_path: str) -> sqlite3.Connection:
@@ -211,20 +313,28 @@ def vehicle_hash(conn: sqlite3.Connection, vehicle_id: int, photos_dir: str) -> 
 
 def export_vehicle_record(conn: sqlite3.Connection, vehicle_id: int, photos_dir: str) -> dict:
     """Enregistrement complet pour le fichier d'échange."""
-    v = conn.execute("SELECT uuid, sync_version, updated_at, updated_by, sync_base_hash "
-                     "FROM vehicules WHERE id=?", (int(vehicle_id),)).fetchone()
+    v = conn.execute("SELECT uuid, sync_version, updated_at, updated_by, sync_base_hash, "
+                     "sync_rev, sync_rev_hash, sync_history FROM vehicules WHERE id=?",
+                     (int(vehicle_id),)).fetchone()
     if v is None:
         raise BundleError("Véhicule introuvable.")
     data = build_vehicle_data(conn, vehicle_id, photos_dir)
-    return {
+    h = bundle_hash(data)
+    rec = {
         "uuid": v["uuid"],
         "version": int(v["sync_version"] or 0),
         "updated_at": v["updated_at"],
         "updated_by": v["updated_by"],
-        "hash": bundle_hash(data),
+        "hash": h,
         "base_hash": v["sync_base_hash"],
         "data": data,
     }
+    # La révision n'est publiée que si elle correspond bien à ce contenu
+    # (voir refresh_revisions) ; sinon le champ est absent.
+    if _is_rev(v["sync_rev"]) and v["sync_rev_hash"] == h:
+        rec["rev"] = v["sync_rev"]
+        rec["history"] = parse_history(v["sync_history"])
+    return rec
 
 
 def export_all_vehicle_records(conn: sqlite3.Connection, photos_dir: str) -> list:
@@ -246,8 +356,14 @@ def export_global_types(conn: sqlite3.Connection) -> list:
 
 
 def export_tombstones(conn: sqlite3.Connection) -> list:
-    return [dict(r) for r in conn.execute(
-        "SELECT uuid, version, deleted_at, deleted_by, base_hash FROM sync_tombstones ORDER BY uuid")]
+    out = []
+    for r in conn.execute("SELECT uuid, version, deleted_at, deleted_by, base_hash, rev, history "
+                          "FROM sync_tombstones ORDER BY uuid"):
+        t = dict(r)
+        t["rev"], hist = tombstone_revision(t)
+        t["history"] = hist
+        out.append(t)
+    return out
 
 
 # ---------------------------------------------------------------- validation
@@ -414,9 +530,11 @@ def apply_vehicle_record(conn: sqlite3.Connection, record: dict, photos_dir: str
     if vehicle_hash(conn, vid, photos_dir) != record["hash"]:
         raise BundleError("Le véhicule appliqué ne correspond pas au paquet reçu.")
 
-    conn.execute("UPDATE vehicules SET sync_version=?, updated_at=?, updated_by=?, sync_base_hash=? "
-                 "WHERE id=?", (version, record.get("updated_at"), record.get("updated_by"),
-                                record["hash"], vid))
+    rev, hist = record_revision(record)
+    conn.execute("UPDATE vehicules SET sync_version=?, updated_at=?, updated_by=?, sync_base_hash=?, "
+                 "sync_rev=?, sync_history=?, sync_rev_hash=? WHERE id=?",
+                 (version, record.get("updated_at"), record.get("updated_by"), record["hash"],
+                  rev, history_text(hist), record["hash"], vid))
     conn.execute("DELETE FROM sync_tombstones WHERE uuid=?", (vuuid,))
     return vid
 
@@ -460,5 +578,7 @@ def clone_record_as_new_vehicle(record: dict, name_suffix: str) -> dict:
         "updated_by": record.get("updated_by"),
         "hash": bundle_hash(data),
         "base_hash": None,
+        "rev": new_rev(),
+        "history": [],
         "data": data,
     }

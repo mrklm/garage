@@ -9,6 +9,9 @@
   du même nom).
 - v3 : une suppression retient l'empreinte du dernier état commun du véhicule ;
   un conflit enregistre sa nature (modifié des deux côtés, supprimé...).
+- v4 : révisions. Chaque état publié d'un véhicule (ou d'une suppression)
+  reçoit un identifiant et garde la liste des révisions dont il descend ;
+  nécessaire au-delà de deux postes.
 - Des triggers SQLite incrémentent la version du véhicule à chaque écriture
   (pleins, entretiens, préconisations, types, liens de types), sauf pendant
   l'application d'une synchro (table sync_suspend non vide).
@@ -21,7 +24,7 @@ import uuid
 
 from db_backup import backup_database
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 
 
 class MigrationError(RuntimeError):
@@ -73,8 +76,11 @@ def _trigger_sql() -> list:
     sql.append(
         "CREATE TRIGGER trg_sync_vehicules_del AFTER DELETE ON vehicules "
         "WHEN {active} AND OLD.uuid IS NOT NULL BEGIN "
-        "INSERT OR REPLACE INTO sync_tombstones(uuid, version, deleted_at, deleted_by, base_hash) "
-        "VALUES (OLD.uuid, OLD.sync_version + 1, {now}, {poste}, OLD.sync_base_hash); END".format(
+        "INSERT OR REPLACE INTO sync_tombstones(uuid, version, deleted_at, deleted_by, base_hash, rev, history) "
+        "VALUES (OLD.uuid, OLD.sync_version + 1, {now}, {poste}, OLD.sync_base_hash, "
+        "lower(hex(randomblob(8))), "
+        "trim(COALESCE(OLD.sync_history, '') || ' ' || "
+        "COALESCE(OLD.sync_rev, substr(OLD.sync_base_hash, 1, 16), ''))); END".format(
             active=_ACTIVE, now=_NOW, poste=_POSTE))
 
     # Tables rattachées à un véhicule
@@ -175,6 +181,18 @@ def _migrate_v3(conn: sqlite3.Connection) -> None:
         conn.execute("ALTER TABLE sync_conflicts ADD COLUMN kind TEXT")
 
 
+def _migrate_v4(conn: sqlite3.Connection) -> None:
+    """Révisions : identifiant de l'état publié et lignée (synchro à plus de deux postes)."""
+    cols_v = _columns(conn, "vehicules")
+    for name in ("sync_rev", "sync_rev_hash", "sync_history"):
+        if name not in cols_v:
+            conn.execute("ALTER TABLE vehicules ADD COLUMN {} TEXT".format(name))
+    cols_t = _columns(conn, "sync_tombstones")
+    for name in ("rev", "history"):
+        if name not in cols_t:
+            conn.execute("ALTER TABLE sync_tombstones ADD COLUMN {} TEXT".format(name))
+
+
 def _fill_missing_uuids(conn: sqlite3.Connection) -> None:
     for table in ("vehicules", "entretien_types"):
         if "uuid" not in _columns(conn, table):
@@ -231,6 +249,8 @@ def migrate_sync_schema(db_path: str, poste_name: str) -> str | None:
                 _migrate_v2(conn)
             if version < 3:
                 _migrate_v3(conn)
+            if version < 4:
+                _migrate_v4(conn)
             # À chaque démarrage : nom du poste courant, triggers à jour,
             # véhicules éventuellement restés sans UUID.
             conn.execute("INSERT OR REPLACE INTO sync_local(key, value) VALUES ('poste_name', ?)",

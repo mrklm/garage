@@ -4,12 +4,15 @@
 
 Un passage de synchro :
 1. lit les fichiers des autres postes (dossier absent : rien n'est fait) ;
-2. décide, véhicule par véhicule, d'après les empreintes (jamais l'heure) :
-   - identique                    → mémorise l'état commun ;
-   - seul l'autre poste a modifié → remplacement en bloc ;
-   - modifié des deux côtés       → conflit enregistré, rien n'est écrasé ;
-   - supprimé de l'autre côté     → suppression (copie du véhicule gardée
-     dans backups/suppressions), ou conflit si modifié ici ;
+2. décide, véhicule par véhicule, d'après les révisions (jamais l'heure) :
+   - même révision                       → rien (mémorise l'état commun) ;
+   - la version reçue descend de la nôtre → remplacement en bloc ;
+   - la nôtre descend de la version reçue → rien (l'autre poste est en retard) ;
+   - aucune ne descend de l'autre        → conflit enregistré, rien n'est
+     écrasé (sauf contenus identiques : la plus grande révision est adoptée) ;
+   - supprimé de l'autre côté            → suppression (copie du véhicule
+     gardée dans backups/suppressions), ou conflit si modifié ici ;
+   Ce fonctionnement vaut pour deux postes ou davantage.
 3. sauvegarde complète de la base avant toute modification réelle
    (10 dernières conservées), puis applique tout en transaction ;
 4. réécrit le fichier de ce poste (uniquement s'il a changé) et publie les
@@ -30,8 +33,9 @@ import sync_exchange as ex
 from db_backup import backup_database, backups_dir_for
 from sync_bundle import (BundleError, apply_vehicle_record, clone_record_as_new_vehicle, connect,
                          export_all_vehicle_records, export_global_types, export_tombstones,
-                         export_vehicle_record, merge_global_types, photo_id_for, set_base_hash,
-                         sync_transaction, validate_record, vehicle_hash)
+                         export_vehicle_record, history_text, merge_global_types, merge_history, new_rev,
+                         parse_history, photo_id_for, record_revision, refresh_revisions, set_base_hash,
+                         set_revision, sync_transaction, tombstone_revision, validate_record, vehicle_hash)
 
 SYNC_BACKUP_PREFIX = "garage-avant-synchro"
 
@@ -84,17 +88,24 @@ def tombstone_marker(tomb) -> str:
 
 def _local_state(conn: sqlite3.Connection, photos_dir: str) -> dict:
     out = {}
-    for r in conn.execute("SELECT id, uuid, nom, sync_base_hash, sync_version, photo_file FROM vehicules"):
+    for r in conn.execute("SELECT id, uuid, nom, sync_base_hash, sync_version, photo_file, "
+                          "sync_rev, sync_history FROM vehicules"):
         out[r["uuid"]] = {
             "id": int(r["id"]), "nom": r["nom"], "base": r["sync_base_hash"],
             "version": int(r["sync_version"] or 0), "photo_file": r["photo_file"],
             "hash": vehicle_hash(conn, r["id"], photos_dir),
+            "rev": r["sync_rev"], "history": parse_history(r["sync_history"]),
         }
     return out
 
 
 def _local_tombstones(conn: sqlite3.Connection) -> dict:
-    return {r["uuid"]: dict(r) for r in conn.execute("SELECT * FROM sync_tombstones")}
+    out = {}
+    for r in conn.execute("SELECT * FROM sync_tombstones"):
+        t = dict(r)
+        t["rev"], t["history"] = tombstone_revision(t)
+        out[r["uuid"]] = t
+    return out
 
 
 def _stored_conflicts(conn: sqlite3.Connection) -> dict:
@@ -126,37 +137,52 @@ def plan_remote(conn: sqlite3.Connection, remote: dict, photos_dir: str) -> list
         uuid = rec["uuid"]
         remote_uuids.add(uuid)
         nom = rec["data"]["vehicle"].get("nom")
+        r_rev, r_hist = record_revision(rec)
         L = local.get(uuid)
         if L is None:
             T = tombs.get(uuid)
             if T is None:
                 actions.append(("apply", rec, "created"))
-            elif rec.get("base_hash") == tombstone_marker(T):
-                actions.append(("apply", rec, "created"))      # suppression annulée là-bas
-            elif rec["hash"] == T.get("base_hash") or (
-                    T.get("base_hash") is None and rec.get("base_hash") and rec["hash"] == rec["base_hash"]):
-                pass                                            # la suppression l'emporte
+            elif r_rev == T["rev"] or r_rev in T["history"] or (
+                    "rev" not in rec and rec["hash"] == T.get("base_hash")):
+                pass                                            # la suppression descend de cette version
+            elif T["rev"] in r_hist:
+                actions.append(("apply", rec, "created"))      # suppression écartée là-bas
             else:
                 conflict(uuid, CONFLICT_DELETED_HERE, rec, nom)
             continue
-        if rec["hash"] == L["hash"]:
+        if "rev" not in rec:
+            # Poste encore en 5.1.x (sans révisions) : règle à deux postes par
+            # empreintes ; la version reçue est rattachée à notre lignée.
+            if rec["hash"] == L["hash"]:
+                if L["base"] != rec["hash"]:
+                    actions.append(("set_base", uuid, rec["hash"]))
+                if (uuid, poste) in stored:
+                    actions.append(("clear_conflict", uuid))
+            elif rec.get("base_hash") == L["hash"] or (L["hash"] == L["base"] and rec["hash"] != L["base"]):
+                actions.append(("apply", dict(rec, rev=r_rev, history=merge_history(
+                    L["history"], L["rev"], r_hist)), "updated"))
+            elif rec["hash"] != L["base"]:
+                conflict(uuid, CONFLICT_BOTH_MODIFIED, rec, L["nom"])
+            continue
+        if r_rev == L["rev"]:
+            if rec["hash"] == L["hash"] and L["base"] != rec["hash"]:
+                actions.append(("set_base", uuid, rec["hash"]))
+            if (uuid, poste) in stored:
+                actions.append(("clear_conflict", uuid))
+        elif L["rev"] in r_hist:
+            actions.append(("apply", rec, "updated"))          # descend de notre version
+        elif r_rev in L["history"]:
+            if (uuid, poste) in stored:                          # l'autre poste est en retard
+                actions.append(("clear_conflict", uuid))
+        elif rec["hash"] == L["hash"]:
+            # Même contenu, lignées distinctes : tous adoptent la plus grande révision.
+            if r_rev > (L["rev"] or ""):
+                actions.append(("adopt_rev", uuid, r_rev, merge_history(L["history"], L["rev"], r_hist)))
             if L["base"] != rec["hash"]:
                 actions.append(("set_base", uuid, rec["hash"]))
             if (uuid, poste) in stored:
                 actions.append(("clear_conflict", uuid))
-        elif rec["hash"] == L["base"] and rec.get("base_hash") == L["hash"]:
-            # Cas A-B-A : l'un est revenu à l'état commun précédent après avoir
-            # reçu la version de l'autre. Les empreintes ne tranchent pas, la
-            # version (incrémentée à chaque modification) désigne le plus récent.
-            rv = int(rec.get("version") or 0)
-            if rv > L["version"]:
-                actions.append(("apply", rec, "updated"))
-            elif rv == L["version"]:
-                conflict(uuid, CONFLICT_BOTH_MODIFIED, rec, L["nom"])
-        elif rec["hash"] == L["base"]:
-            pass                                                # rien de neuf là-bas
-        elif L["hash"] == L["base"] or rec.get("base_hash") == L["hash"]:
-            actions.append(("apply", rec, "updated"))
         else:
             conflict(uuid, CONFLICT_BOTH_MODIFIED, rec, L["nom"])
 
@@ -164,21 +190,26 @@ def plan_remote(conn: sqlite3.Connection, remote: dict, photos_dir: str) -> list
         uuid = T.get("uuid") if isinstance(T, dict) else None
         if not uuid or uuid in remote_uuids:
             continue
+        t_rev, t_hist = tombstone_revision(T)
         L = local.get(uuid)
         if L is None:
-            if uuid not in tombs:
+            mine = tombs.get(uuid)
+            if mine is None or (mine["rev"] != t_rev and mine["rev"] in t_hist):
                 actions.append(("copy_tombstone", T))
             continue
-        if L["base"] == tombstone_marker(T):
-            continue                                            # déjà tranché : on garde
-        if (L["base"] is not None and L["hash"] == L["base"]) or L["hash"] == T.get("base_hash"):
+        legacy_ok = "rev" not in T and (L["hash"] == T.get("base_hash") or (
+            L["base"] is not None and L["hash"] == L["base"]))       # suppression faite en 5.1.x
+        if L["rev"] in t_hist or legacy_ok:
             actions.append(("delete", uuid, T, L["nom"]))
+        elif t_rev in L["history"]:
+            if (uuid, poste) in stored:                          # suppression déjà écartée ici
+                actions.append(("clear_conflict", uuid))
         else:
             conflict(uuid, CONFLICT_DELETED_THERE, T, L["nom"])
 
     # Conflits devenus sans objet (tranchés sur l'autre poste).
     remote_tombs = {T.get("uuid") for T in remote.get("tombstones", []) if isinstance(T, dict)}
-    planned = {a[1] for a in actions if a[0] in ("conflict", "clear_conflict", "set_base", "delete")}
+    planned = {a[1] for a in actions if a[0] in ("conflict", "clear_conflict", "set_base", "delete", "adopt_rev")}
     planned |= {a[1]["uuid"] for a in actions if a[0] == "apply"}
     for (uuid, p), row in stored.items():
         if p != poste or uuid in planned:
@@ -213,9 +244,11 @@ def _save_deleted_vehicle(conn, db_path: str, photos_dir: str, uuid: str) -> Non
 
 
 def _insert_tombstone(conn, T: dict) -> None:
-    conn.execute("INSERT OR REPLACE INTO sync_tombstones(uuid, version, deleted_at, deleted_by, base_hash) "
-                 "VALUES (?, ?, ?, ?, ?)", (T.get("uuid"), T.get("version"), T.get("deleted_at"),
-                                             T.get("deleted_by"), T.get("base_hash")))
+    rev, hist = tombstone_revision(T)
+    conn.execute("INSERT OR REPLACE INTO sync_tombstones(uuid, version, deleted_at, deleted_by, base_hash, "
+                 "rev, history) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                 (T.get("uuid"), T.get("version"), T.get("deleted_at"), T.get("deleted_by"),
+                  T.get("base_hash"), rev, history_text(hist)))
 
 
 def _upsert_conflict(conn, uuid, poste_uuid, poste_name, kind, payload) -> None:
@@ -293,6 +326,10 @@ def _apply_actions(conn, db_path, photos_dir, root, remote, actions, globals_cha
                     report.changed_uuids.append(uuid)
                 elif kind == "set_base":
                     set_base_hash(conn, a[1], a[2])
+                elif kind == "adopt_rev":
+                    L = local.get(a[1])
+                    if L is not None:
+                        set_revision(conn, a[1], a[2], a[3], L["hash"])
                 elif kind == "clear_conflict":
                     conn.execute("DELETE FROM sync_conflicts WHERE uuid=? AND remote_poste_uuid=?",
                                  (a[1], poste_uuid))
@@ -309,7 +346,14 @@ def _apply_actions(conn, db_path, photos_dir, root, remote, actions, globals_cha
 
 
 def _publish_own_file(conn, photos_dir, root, poste_uuid, poste_name, app_version) -> bool:
+    refresh_revisions(conn, photos_dir)
     records = export_all_vehicle_records(conn, photos_dir)
+    if any("rev" not in r for r in records):      # modifié pendant le passage : nouvelle révision
+        refresh_revisions(conn, photos_dir)
+        records = export_all_vehicle_records(conn, photos_dir)
+    # Un véhicule sans révision cohérente n'est pas publié cette fois-ci
+    # (son absence n'entraîne rien chez les autres postes).
+    records = [r for r in records if "rev" in r]
     photo_files = {r["uuid"]: r["photo_file"] for r in conn.execute("SELECT uuid, photo_file FROM vehicules")}
     for rec in records:
         pid = rec["data"].get("photo")
@@ -342,6 +386,7 @@ def run_sync(db_path: str, photos_dir: str, exchange_root, poste_uuid: str, post
         remotes = ex.read_remote_files(exchange_root, poste_uuid)
         report.remote_postes = [r.get("poste_name") or "?" for r in remotes]
         conn = connect(db_path)
+        refresh_revisions(conn, photos_dir)
         for remote in remotes:
             actions = plan_remote(conn, remote, photos_dir)
             globals_changes = merge_global_types(conn, remote.get("global_types", []), dry_run=True)
@@ -441,8 +486,19 @@ def resolve_conflict(db_path: str, photos_dir: str, exchange_root, conflict_id: 
         if choice not in allowed_choices(kind):
             raise ValueError("Choix impossible pour ce conflit.")
         payload = json.loads(row["remote_json"])
+        refresh_revisions(conn, photos_dir)
         local = _local_state(conn, photos_dir)
         L = local.get(uuid)
+        if kind == CONFLICT_DELETED_THERE:
+            r_rev, r_hist = tombstone_revision(payload)
+        else:
+            r_rev, r_hist = record_revision(payload)
+        # Lignée commune : la décision prise ici descend des deux versions en
+        # présence, les autres postes l'adoptent donc sans nouveau conflit.
+        T_local = _local_tombstones(conn).get(uuid)
+        mine = (L["history"] + [L["rev"]]) if L is not None else (
+            (T_local["history"] + [T_local["rev"]]) if T_local is not None else [])
+        joined = merge_history(r_hist, r_rev, mine)
 
         photo_name = None
         if choice in (CHOICE_REMOTE, CHOICE_BOTH) and kind != CONFLICT_DELETED_THERE:
@@ -455,35 +511,36 @@ def resolve_conflict(db_path: str, photos_dir: str, exchange_root, conflict_id: 
             _save_deleted_vehicle(conn, db_path, photos_dir, uuid)
 
         with sync_transaction(conn):
-            if kind == CONFLICT_BOTH_MODIFIED:
-                if choice == CHOICE_REMOTE:
-                    apply_vehicle_record(conn, payload, photos_dir, photo_file=photo_name)
-                else:
-                    if choice == CHOICE_BOTH:
-                        suffix = "(copie {})".format(row["remote_poste_name"] or "autre poste")
-                        apply_vehicle_record(conn, clone_record_as_new_vehicle(payload, suffix), photos_dir,
-                                             photo_file=photo_name)
-                    _win_local(conn, uuid, payload["hash"], payload.get("version"), poste_name)
-            elif kind == CONFLICT_DELETED_HERE:
-                if choice == CHOICE_REMOTE:
-                    apply_vehicle_record(conn, payload, photos_dir, photo_file=photo_name)
-                else:  # la suppression l'emporte
-                    conn.execute("UPDATE sync_tombstones SET base_hash=?, version=MAX(COALESCE(version, 0), ?) + 1 "
-                                 "WHERE uuid=?", (payload["hash"], int(payload.get("version") or 0), uuid))
+            if kind in (CONFLICT_BOTH_MODIFIED, CONFLICT_DELETED_HERE) and choice == CHOICE_REMOTE:
+                apply_vehicle_record(conn, payload, photos_dir, photo_file=photo_name)
+                set_revision(conn, uuid, new_rev(), joined, payload["hash"])
+            elif kind == CONFLICT_BOTH_MODIFIED:
+                if choice == CHOICE_BOTH:
+                    suffix = "(copie {})".format(row["remote_poste_name"] or "autre poste")
+                    apply_vehicle_record(conn, clone_record_as_new_vehicle(payload, suffix), photos_dir,
+                                         photo_file=photo_name)
+                _win_local(conn, uuid, payload["hash"], payload.get("version"), poste_name, L, joined)
+            elif kind == CONFLICT_DELETED_HERE:  # la suppression l'emporte
+                conn.execute("UPDATE sync_tombstones SET base_hash=?, version=MAX(COALESCE(version, 0), ?) + 1, "
+                             "rev=?, history=? WHERE uuid=?",
+                             (payload["hash"], int(payload.get("version") or 0), new_rev(), history_text(joined),
+                              uuid))
             elif kind == CONFLICT_DELETED_THERE:
                 if choice == CHOICE_REMOTE:
                     conn.execute("DELETE FROM vehicules WHERE uuid=?", (uuid,))
-                    _insert_tombstone(conn, payload)
+                    _insert_tombstone(conn, dict(payload, rev=new_rev(), history=joined))
                 elif L is not None:  # le véhicule est conservé
-                    _win_local(conn, uuid, tombstone_marker(payload), payload.get("version"), poste_name)
+                    _win_local(conn, uuid, tombstone_marker(payload), payload.get("version"), poste_name, L, joined)
             conn.execute("DELETE FROM sync_conflicts WHERE uuid=?", (uuid,))
     finally:
         conn.close()
     return backup_path
 
 
-def _win_local(conn, uuid: str, superseded_base: str, remote_version, poste_name: str) -> None:
-    """La version locale l'emporte : elle est publiée comme descendante de la version écartée."""
+def _win_local(conn, uuid: str, superseded_base: str, remote_version, poste_name: str,
+               L: dict, joined: list) -> None:
+    """La version locale l'emporte : nouvelle révision qui descend des deux versions."""
     conn.execute("UPDATE vehicules SET sync_base_hash=?, "
                  "sync_version=MAX(sync_version, ?) + 1, updated_at=?, updated_by=COALESCE(NULLIF(?, ''), updated_by) "
                  "WHERE uuid=?", (superseded_base, int(remote_version or 0), _now(), poste_name, uuid))
+    set_revision(conn, uuid, new_rev(), joined, L["hash"])

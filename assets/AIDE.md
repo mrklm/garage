@@ -281,7 +281,8 @@ synchroniser deux postes. Utilisez pour cela la synchronisation ci-dessous.
 🔄 Synchronisation entre postes
 
 Garage peut être utilisé sur plusieurs ordinateurs (par exemple un PC
-Linux et un Mac) qui partagent les mêmes véhicules.
+Linux et un ou plusieurs Mac) qui partagent les mêmes véhicules. Le
+nombre de postes n'est pas limité.
 
 La synchronisation passe par un dossier partagé entre les postes :
 un dossier synchronisé (Syncthing…) ou un partage réseau (NAS, SMB).
@@ -320,7 +321,8 @@ ou les conflits s'il y en a.
 ⚖️ Conflits
 
 Un conflit apparaît quand le même véhicule a été modifié sur deux postes
-avant qu'ils aient pu se synchroniser. Garage n'écrase alors rien et vous
+avant qu'ils aient pu se synchroniser. Votre choix est ensuite transmis
+à tous les postes. Garage n'écrase alors rien et vous
 demande de choisir :
 
 - garder la version de ce poste ;
@@ -350,6 +352,17 @@ une seule fois :
 
 Si le second poste ne contient encore aucun véhicule, les étapes 2 et 3
 sont inutiles : les véhicules arriveront à la première synchronisation.
+
+➕ Ajouter un poste à une synchronisation existante
+
+- Poste sans aucun véhicule : installez Garage, puis choisissez le nom du
+  poste et le même dossier d'échange. Les véhicules arrivent à la
+  première synchronisation.
+- Poste qui contient déjà des véhicules : exportez d'abord une
+  sauvegarde depuis un poste déjà synchronisé et importez-la sur le
+  nouveau poste, puis choisissez le dossier d'échange. Sinon, ses
+  véhicules seraient considérés comme d'autres véhicules et
+  apparaîtraient en double.
 
 ---
 

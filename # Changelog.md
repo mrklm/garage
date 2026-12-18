@@ -3,6 +3,29 @@
 Toutes les modifications notables de ce projet sont documentées dans ce fichier.  
 Le format est inspiré de *Keep a Changelog* et le versionnement suit une logique sémantique pragmatique.
 
+## [5.2.0] – 2026-12-18
+
+### Ajouté
+
+- Synchro à plus de deux postes : chaque état d'un véhicule reçoit un
+  identifiant de révision et garde la liste des révisions dont il
+  descend. Un poste en retard ne fait plus revenir les autres en arrière,
+  et une décision prise sur un conflit est transmise à tous les postes.
+- Aide : ajout d'un poste à une synchronisation existante.
+
+### Modifié
+
+- Base de données au schéma v4 (colonnes de révision), mise à jour
+  automatique avec sauvegarde préalable. Deux postes déjà synchronisés
+  reçoivent les mêmes révisions sans rien échanger.
+- Un poste encore en 5.1.x reste compris pendant la transition
+  (modifications et suppressions dans les deux sens).
+
+### Tests
+
+- Synchro à 2, 3 et 4 postes, y compris saisies et synchros aléatoires,
+  conflits et passage depuis la 5.1.5.
+
 ## [5.1.5] – 2026-12-18
 
 ### Corrigé
