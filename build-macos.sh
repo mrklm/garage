@@ -138,6 +138,16 @@ if [[ ! -f "$EXPECTED_DB_TEMPLATE" ]]; then
 fi
 echo "==> Base modèle embarquée: ${EXPECTED_DB_TEMPLATE#${APP_PATH}/}"
 
+# Numéro de version visible dans le Finder (PyInstaller met 0.0.0), puis
+# nouvelle signature ad hoc : toute modification du bundle invalide l'ancienne.
+PLIST="${APP_PATH}/Contents/Info.plist"
+/usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString ${VERSION}" "$PLIST"
+/usr/libexec/PlistBuddy -c "Set :CFBundleVersion ${VERSION}" "$PLIST" 2>/dev/null \
+  || /usr/libexec/PlistBuddy -c "Add :CFBundleVersion string ${VERSION}" "$PLIST"
+codesign --force --deep --sign - "$APP_PATH"
+codesign --verify --deep --strict "$APP_PATH"
+echo "==> Version du bundle: $(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$PLIST")"
+
 # --- Création DMG
 DMG_NAME="Garage-${VERSION}-macOS-${ARCH_TAG}.dmg"
 DMG_PATH="releases/${DMG_NAME}"

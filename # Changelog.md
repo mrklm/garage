@@ -28,6 +28,8 @@ Le format est inspiré de *Keep a Changelog* et le versionnement suit une logiqu
   version legacy. Tableau de choix dans le README.
 - build-macos.sh : taille du DMG donnée explicitement si hdiutil échoue
   faute de place (macOS récent, juste après la compilation).
+- build-macos.sh : numéro de version inscrit dans Garage.app (le Finder
+  affichait 0.0.0), puis nouvelle signature ad hoc.
 
 ### Tests
 
